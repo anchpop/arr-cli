@@ -22,9 +22,7 @@ If no export is present, send the export instructions; if an export is present, 
 
 ## DM instructions template
 
-Use the `discord-dm <discord_user_id> '<message>'` helper for allowlisted Discord users when a direct message is requested.
-
-Important shell pitfall: do **not** put Markdown backticks inside a double-quoted shell argument (`"... `.zip` ..."`), because the shell treats backticks as command substitution and can mangle the message. Either use single quotes around the whole message, avoid backticks, or write the message to a temporary file and pass it safely.
+Send it as a reply message addressed to `dm:<discord_user_id>` (allowlisted users only) when a direct message is requested.
 
 Template:
 

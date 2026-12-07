@@ -52,11 +52,6 @@ The custom Letterboxd plugin's cached likes are not Jellyfin favorites. A query 
 
 ## Long Discord lists
 
-A list of hundreds of titles can exceed practical DM limits, and a `.txt` attachment sent through the normal response gateway may not reach the recipient. On the first reported attachment failure:
-
-1. Read the generated list.
-2. Split on line boundaries into chunks of roughly 1,700–1,800 characters, leaving room for a heading and `(N/M)` label.
-3. Send each chunk with `discord-dm <discord_user_id> "..."`.
-4. Require a success result for every chunk.
+A list of hundreds of titles is best sent as a `.txt` file attached to a `dm:<discord_user_id>` message. Long message text is split into several Discord messages automatically. If an attachment delivery is reported as failed, send the list as message text instead.
 
 Do not retry the same failed attachment delivery repeatedly, and do not fall back to a public Discord channel when the request is for a DM.

@@ -35,7 +35,7 @@ sonarr-anime, so a bare `arr sonarr status <anime>` is the classic false miss.
         if anyone is watching or Jellyfin doesn't answer. --force reboots anyway.
         --when-free reboots now if free, otherwise waits in a background service
         until Jellyfin reports no streams. --cancel stops that pending wait.
-        progress: systemctl status hermes-reboot-when-free
+        progress: systemctl status beefbot-reboot-when-free
         Use only one mode flag. --wait is internal (the service's polling loop).
 
 Commands (sonarr & radarr unless noted):

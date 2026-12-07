@@ -76,8 +76,8 @@ fn systemctl(args: &[&str]) {
 
 fn request_reboot() {
     println!("Requesting server reboot...");
-    systemctl(&["start", "--no-block", "hermes-reboot.service"]);
-    println!("Reboot request accepted (hermes-reboot.service queued).");
+    systemctl(&["start", "--no-block", "beefbot-reboot.service"]);
+    println!("Reboot request accepted (beefbot-reboot.service queued).");
 }
 
 fn mode(args: &[String]) -> Option<&str> {
@@ -100,7 +100,7 @@ pub fn cmd_reboot(args: &[String]) {
         die("usage: arr reboot [--force | --when-free | --cancel] (one mode only)")
     });
     if mode == "--cancel" {
-        systemctl(&["stop", "hermes-reboot-when-free.service"]);
+        systemctl(&["stop", "beefbot-reboot-when-free.service"]);
         println!("Pending reboot-when-free cancelled.");
         return;
     }
@@ -124,9 +124,9 @@ pub fn cmd_reboot(args: &[String]) {
     if streams.as_ref().is_some_and(|s| s.is_empty()) {
         request_reboot();
     } else if mode == "--when-free" {
-        systemctl(&["start", "--no-block", "hermes-reboot-when-free.service"]);
+        systemctl(&["start", "--no-block", "beefbot-reboot-when-free.service"]);
         println!("The server will reboot once Jellyfin reports no streams remain.");
-        println!("Check progress: systemctl status hermes-reboot-when-free");
+        println!("Check progress: systemctl status beefbot-reboot-when-free");
         println!("Cancel: arr reboot --cancel");
     } else if mode == "--force" {
         println!("Forcing reboot; any streams above will be interrupted.");
