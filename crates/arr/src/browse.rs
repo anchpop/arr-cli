@@ -248,11 +248,7 @@ pub fn audio_match(title: &str, lang: &str) -> bool {
 // Jellyfin username: it's exactly what's needed to DM, Hermes already has it, and
 // it works for people with no Jellyfin account.
 
-pub fn ensure_tag(svc: &str, label: &str) -> i64 {
-    try_ensure_tag(svc, label).unwrap_or_else(|e| die(&e))
-}
-
-fn try_ensure_tag(svc: &str, label: &str) -> Result<i64, String> {
+pub fn try_ensure_tag(svc: &str, label: &str) -> Result<i64, String> {
     let err = |m: &str, e: &ApiError| crate::acquire::api_err_msg(m, "/tag", 120, e);
     let tags = try_api(svc, "GET", "/tag", None, 120)
         .map_err(|e| err("GET", &e))?

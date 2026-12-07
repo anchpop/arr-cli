@@ -777,10 +777,16 @@ fn do_add(
     quality: Option<&str>,
     root: Option<&str>,
     search: bool,
+    tags: &[i64],
 ) -> Value {
     let is_series = svc.starts_with("sonarr");
     let (pid, pname, rpath) = profile_and_root(svc, quality, root);
     let mut body = serde_json::Map::new();
+    // Tags go in the create itself: Sonarr starts a RefreshSeries the moment
+    // the series exists and saves it back afterwards, so an editor PUT that
+    // lands mid-refresh is silently overwritten (Broad City, 2026-12-06: the
+    // requester tag vanished and its DMs never came).
+    body.insert("tags".into(), json!(tags));
     body.insert("title".into(), pick.get("title").cloned().unwrap_or(Value::Null));
     body.insert("qualityProfileId".into(), json!(pid));
     body.insert("titleSlug".into(), pick.get("titleSlug").cloned().unwrap_or(Value::Null));
@@ -873,34 +879,41 @@ fn do_add(
     created
 }
 
-/// Add a series/movie by title — strict disambiguation, sane defaults.
-/// Stamp `add`'s requester/require-* tags without letting a failure abort the
-/// command: the series/movie already exists at this point, and the
-/// wait-and-report step after us is the half the caller actually asked for.
-/// On failure, print the exact rerun command instead of dying.
-fn stamp_add_tags(svc: &str, item_id: i64, flags: &Flags) {
-    if let Some(req) = flags.val("--requester") {
-        let req = req.trim();
-        match crate::browse::try_stamp_label(svc, item_id, &format!("requester-{}", req), false) {
-            Ok(_) => println!("  tagged requester:{} (download-notifier will DM them)", req),
-            Err(e) => println!(
-                "  ⚠ requester tag failed ({}) — rerun: arr {} tag {} --requester {}",
-                e, svc, item_id, req
-            ),
-        }
+/// The tags `add` stamps: who it's for, and what the ✅ DM should verify.
+fn add_labels(flags: &Flags) -> Vec<String> {
+    let requester = flags.val("--requester").map(|r| format!("requester-{}", r.trim()));
+    requester.into_iter().chain(crate::browse::require_labels(flags)).collect()
+}
+
+fn tagged_line(label: &str) -> String {
+    match label.strip_prefix("requester-") {
+        Some(req) => format!("  tagged requester:{} (download-notifier will DM them)", req),
+        None => format!("  tagged {} (the ✅ ready DM will verify it via ffprobe)", label),
     }
-    for lab in crate::browse::require_labels(flags) {
+}
+
+/// Stamp `add`'s tags on an item that already exists (adopted, or already in
+/// the arr) without letting a failure abort the command: the wait-and-report
+/// step after us is the half the caller actually asked for. On failure, print
+/// the exact rerun command instead of dying. A NEW item gets its tags in the
+/// create request instead (see do_add).
+fn stamp_add_tags(svc: &str, item_id: i64, flags: &Flags) {
+    for lab in add_labels(flags) {
         match crate::browse::try_stamp_label(svc, item_id, &lab, false) {
-            Ok(_) => println!("  tagged {} (the ✅ ready DM will verify it via ffprobe)", lab),
-            Err(e) => println!(
-                "  ⚠ {} tag failed ({}) — rerun: arr {} tag {} --{} {}",
-                lab,
-                e,
-                svc,
-                item_id,
-                if lab.starts_with("require-subs") { "require-subs" } else { "require-audio" },
-                lab.rsplit('-').next().unwrap_or("eng")
-            ),
+            Ok(_) => println!("{}", tagged_line(&lab)),
+            Err(e) => {
+                let (flag, val) = match lab.strip_prefix("requester-") {
+                    Some(req) => ("requester", req),
+                    None if lab.starts_with("require-subs") => {
+                        ("require-subs", lab.rsplit('-').next().unwrap_or("eng"))
+                    }
+                    None => ("require-audio", lab.rsplit('-').next().unwrap_or("eng")),
+                };
+                println!(
+                    "  ⚠ {} tag failed ({}) — rerun: arr {} tag {} --{} {}",
+                    lab, e, svc, item_id, flag, val
+                )
+            }
         }
     }
 }
@@ -1069,6 +1082,13 @@ pub fn cmd_add(svc: &str, args: &[String]) {
         );
         return;
     }
+    // Resolved before the create: a search started without its requester tag
+    // is the exact failure the tag exists to prevent.
+    let labels = add_labels(&flags);
+    let tag_ids: Vec<i64> = labels
+        .iter()
+        .map(|l| crate::browse::try_ensure_tag(svc, l).unwrap_or_else(|e| die(&e)))
+        .collect();
     let created = do_add(
         svc,
         &pick,
@@ -1076,8 +1096,15 @@ pub fn cmd_add(svc: &str, args: &[String]) {
         flags.val("--quality"),
         flags.val("--root"),
         !flags.has("--no-search"),
+        &tag_ids,
     );
-    stamp_add_tags(svc, created.i("id"), &flags);
+    for (lab, id) in labels.iter().zip(&tag_ids) {
+        if created.a("tags").iter().any(|t| t.as_i64() == Some(*id)) {
+            println!("{}", tagged_line(lab));
+        } else {
+            println!("  ⚠ the arr dropped tag {} — rerun: arr {} tag {}", lab, svc, created.i("id"));
+        }
+    }
     // By default, hang around briefly and report what the search actually
     // grabbed — so a single `add` answers "is it downloading?" without
     // status/history/queue follow-up calls.
@@ -1132,22 +1159,14 @@ pub fn cmd_replace(svc: &str, args: &[String]) {
         println!("  (pass --yes to delete the old movie + file and add the new one)");
         return;
     }
-    let mut labels: Vec<String> = vec![];
-    if !old.a("tags").is_empty() {
-        let tresp = api("radarr", "GET", "/tag", None);
-        let mut all_tags: HashMap<i64, String> = HashMap::new();
-        for t in items(&tresp) {
-            all_tags.insert(t.i("id"), t.s("label").to_string());
-        }
-        for t in old.a("tags") {
-            let tid = t.as_i64().unwrap_or(0);
-            if let Some(l) = all_tags.get(&tid) {
-                if l.starts_with("requester-") {
-                    labels.push(l.clone());
-                }
-            }
-        }
-    }
+    // Carry the requester tags over in the create itself (see do_add).
+    let tresp = if old.a("tags").is_empty() { None } else { api("radarr", "GET", "/tag", None) };
+    let requester_tags: Vec<i64> = items(&tresp)
+        .iter()
+        .filter(|t| t.s("label").starts_with("requester-"))
+        .map(|t| t.i("id"))
+        .filter(|id| old.a("tags").iter().any(|t| t.as_i64() == Some(*id)))
+        .collect();
     api(
         "radarr",
         "DELETE",
@@ -1155,16 +1174,9 @@ pub fn cmd_replace(svc: &str, args: &[String]) {
         None,
     );
     println!("deleted old movie + file");
-    let created = do_add("radarr", &pick, "all", None, None, true);
-    for lbl in labels {
-        let tid = crate::browse::ensure_tag("radarr", &lbl);
-        api(
-            "radarr",
-            "PUT",
-            "/movie/editor",
-            Some(&json!({"movieIds": [created.i("id")], "tags": [tid], "applyTags": "add"})),
-        );
-        println!("  carried tag {} over", lbl);
+    do_add("radarr", &pick, "all", None, None, true, &requester_tags);
+    if !requester_tags.is_empty() {
+        println!("  carried the requester tag(s) over");
     }
     // The website request follows the film; Radarr is already handled here.
     for r in &seerr_reqs {
