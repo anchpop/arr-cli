@@ -6,12 +6,12 @@ Use this when Andre asks whether a trusted user has provided a Letterboxd export
 
 1. Check persistent/user memory for the person's Letterboxd username/profile.
 2. Search past sessions for whether they already supplied a username or export.
-3. Check Hermes' document cache for an export zip before asking again:
+3. Check beefbot's attachment inbox for an export zip before asking again:
 
 ```sh
-find /var/lib/hermes/.hermes/cache/documents -maxdepth 1 -type f \
+find /var/lib/beefbot/inbox -maxdepth 2 -type f \
   -iname '*letterboxd*.zip' -printf '%TY-%Tm-%Td %TH:%TM %p\n' | sort
-find /var/lib/hermes/.hermes/cache/documents -maxdepth 1 -type f \
+find /var/lib/beefbot/inbox -maxdepth 2 -type f \
   \( -iname '*alex*' -o -iname '*alexandria*' -o -iname '*alexandriasage*' \) \
   -printf '%TY-%Tm-%Td %TH:%TM %p\n' | sort
 ```

@@ -67,6 +67,6 @@ If the test fails with decode errors, treat the media file as bad even if Jellyf
 
 ## Load-related pitfall
 
-If playback is generally sluggish, check system load and active ffmpeg jobs. A background media-encoder job can consume most CPU and make transcodes feel stuck even when the target file is valid. If permitted and appropriate, temporarily stop `media-encoder.service` to free CPU for live playback, then continue diagnosing the episode itself.
+If playback is generally sluggish, check system load and active ffmpeg jobs. A background media-encoder job can consume most CPU and make transcodes feel stuck even when the target file is valid. Pause it to free CPU for live playback (`curl -X POST localhost:8090/pause/2h`; it loses no progress and resumes by itself), then continue diagnosing the episode itself.
 
 Do not stop after finding high load: in the observed case, high load was real, but the target episode file was also corrupt/undecodable. Verify both system load and the exact source file.

@@ -44,7 +44,7 @@ Suggested merge behavior:
 
 Use this for Alex (`alexandriasage` / Jellyfin `alexandria` / Discord `162299305300852737`) and any other trusted user once their username/profile is known.
 
-1. Locate the uploaded zip in Hermes' document cache, usually under `/var/lib/hermes/.hermes/cache/documents/doc_*_letterboxd-<username>-*.zip`. Use file/search tools; do not ask the user to paste zip contents.
+1. Locate the uploaded zip in beefbot's attachment inbox, usually under `/var/lib/beefbot/inbox/<message id>/letterboxd-<username>-*.zip`. Use file/search tools; do not ask the user to paste zip contents.
 2. Inspect the archive before importing:
    - `unzip -l <zip> | sed -n '1,80p'`
    - verify expected CSVs: `profile.csv`, `watched.csv`, `diary.csv`, `ratings.csv`, `reviews.csv`, optionally `likes/films.csv`.
