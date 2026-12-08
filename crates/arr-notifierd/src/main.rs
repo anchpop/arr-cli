@@ -158,9 +158,9 @@ fn evolve_attempts(
     ignored: Option<&BTreeSet<String>>,
 ) -> (Vec<Value>, BTreeSet<String>) {
     let new_dlids = g.dlids.clone();
-    let pct = g.pct;
+    let pct = g.bytes.pct();
     if attempts.is_empty() {
-        return (vec![json!({"pct": pct, "status": "active"})], new_dlids);
+        return (vec![json!({"pct": pct.unwrap_or(0), "status": "active"})], new_dlids);
     }
     let removed: BTreeSet<_> = stored_dlids.difference(&new_dlids).cloned().collect();
     let replaced = !new_dlids.is_empty()
@@ -179,10 +179,11 @@ fn evolve_attempts(
             attempts.last_mut().unwrap()["status"] =
                 json!(if intentional { "replaced" } else { "failed" });
         }
-        attempts.push(json!({"pct": pct, "status": "active"}));
-    } else {
-        let last = attempts.last_mut().unwrap();
-        last["pct"] = json!(last.i("pct").max(pct));
+        attempts.push(json!({"pct": pct.unwrap_or(0), "status": "active"}));
+    } else if let Some(pct) = pct {
+        // Byte counters are a live measurement, not a high-water mark. A
+        // corrected total must be able to unstick an already-sent 100% card.
+        attempts.last_mut().unwrap()["pct"] = json!(pct);
     }
     let dlids = if replaced || stored_dlids.is_empty() { new_dlids } else { stored_dlids.clone() };
     (attempts, dlids)
@@ -271,8 +272,7 @@ fn season_bar_lines(
         if !uniform_inflight || season_eps.len() as i64 != agg.eps {
             continue;
         }
-        let size = if agg.size != 0.0 { agg.size } else { 1.0 };
-        let pct = py_round((size - agg.left) / size * 100.0).clamp(0, 100);
+        let pct = agg.bytes.pct().unwrap_or(0);
         out.insert(
             *s,
             SeasonLine {
@@ -662,8 +662,9 @@ fn handle(con: &Connection, key: &str, discord_id: &str, title: &str, g: &Group)
         // only edit when the rendered embed changes
         if cfg().dry_run {
             log(&format!("DRY would edit {}: {:?}", discord_id, content));
-        } else {
-            edit_message(cid.as_deref().unwrap_or(""), mid.as_deref().unwrap_or(""), &payload);
+        } else if edit_message(cid.as_deref().unwrap_or(""), mid.as_deref().unwrap_or(""), &payload).is_none() {
+            // Don't cache an undelivered correction. Retry this card next poll.
+            return;
         }
         let _ = con.execute(
             "UPDATE notified SET last_content=?, last_pct=?, updated_at=? WHERE key=?",
@@ -1788,23 +1789,62 @@ fn main() {
 mod attempt_tests {
     use super::*;
     fn group(ids: &[&str], pct: i64) -> Group {
-        Group {
-            size: 100.0,
-            left: (100 - pct) as f64,
-            importing: false,
-            timeleft: String::new(),
-            title: None,
-            kind: "movie",
-            year: None,
-            poster: None,
-            tmdb: String::new(),
-            imdb: String::new(),
-            tvdb: String::new(),
-            episodes: BTreeSet::new(),
-            dlids: ids.iter().map(|s| s.to_string()).collect(),
-            ep_state: BTreeMap::new(),
-            seasons: BTreeMap::new(),
-            pct,
+        let rows: Vec<_> = ids.iter().map(|id| json!({
+            "movieId": 1, "downloadId": id, "size": 100, "sizeleft": 100 - pct
+        })).collect();
+        arrs::aggregate_records(&rows, "movieId", false).remove(&1).unwrap()
+    }
+
+    #[test]
+    fn pack_progress_recovers_on_the_same_card_after_unknown_size() {
+        // One transfer, one Sonarr row per episode (14 in S1 and 9 in S2).
+        let mut rows: Vec<_> = (1..=23).map(|n| json!({
+            "seriesId": 41, "downloadId": "pack", "size": 0, "sizeleft": 0,
+            "timeleft": "18:04:00", "episode": {
+                "seasonNumber": if n <= 14 { 1 } else { 2 },
+                "episodeNumber": if n <= 14 { n } else { n - 14 }
+            }
+        })).collect();
+        let series = |rows: &[Value]| arrs::aggregate_records(rows, "seriesId", true).remove(&41).unwrap();
+        let g = series(&rows);
+        assert_eq!(g.bytes.pct(), None);
+        assert!(g.ep_state.values().all(|st| st == "downloading"));
+        let (a, ids) = evolve_attempts(vec![], &BTreeSet::new(), &g, None);
+        assert_eq!(a[0].i("pct"), 0);
+        for row in &mut rows {
+            row["size"] = json!(140_227_775_494_i64);
+            row["sizeleft"] = json!(137_135_950_854_i64);
+        }
+        let g = series(&rows);
+        assert_eq!(g.episodes.len(), 23);
+        let bars = season_bar_lines(&g, &g.ep_state);
+        assert_eq!(bars.len(), 2);
+        assert!(bars.values().all(|b| b.pct == 2 && !b.importing));
+        let stale = vec![json!({"pct": 100, "status": "active"})];
+        let (a, _) = evolve_attempts(stale, &ids, &g, None);
+        assert_eq!(a, vec![json!({"pct": 2, "status": "active"})]);
+        let card = build_embed("downloading", "Great Pretender", None, None, &a,
+                               &g.timeleft, false, None, None);
+        assert!(card["embeds"][0].s("description").contains("2% · ~18h 4m left"));
+
+        // A second equal-size, complete transfer weighs exactly as much as the
+        // entire pack, not 1/23 as much. Don't lose the per-episode states.
+        rows.push(json!({"seriesId": 41, "downloadId": "other", "size": 140_227_775_494_i64,
+                         "sizeleft": 0, "episode": {"seasonNumber": 3, "episodeNumber": 1}}));
+        let g = series(&rows);
+        assert_eq!(g.bytes.pct(), Some(51));
+        assert_eq!(g.ep_state["3x1"], "importing");
+    }
+
+    #[test]
+    fn missing_counters_are_not_completion() {
+        for counters in [json!({"size":0,"sizeleft":0}), json!({"size":100}), json!({"sizeleft":0})] {
+            let mut row = counters;
+            row["seriesId"] = json!(1);
+            row["episode"] = json!({"seasonNumber":1, "episodeNumber":1});
+            let g = arrs::aggregate_records(&[row], "seriesId", true).remove(&1).unwrap();
+            assert_eq!(g.bytes.pct(), None);
+            assert_eq!(g.ep_state["1x1"], "downloading");
         }
     }
     #[test]

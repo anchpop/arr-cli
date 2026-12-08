@@ -319,9 +319,43 @@ pub fn jf_series_episode_count(tvdb: &str, tmdb: &str, imdb: &str) -> i64 {
 
 // ── queue aggregation ───────────────────────────────────────────────────────
 
+/// Sonarr repeats the *whole transfer's* counters on each episode row.
+/// Count each known download once per aggregation scope; without a downloadId
+/// there is no evidence that two rows describe the same transfer.
+#[derive(Default)]
+pub struct TransferBytes {
+    size: f64,
+    left: f64,
+    counted: BTreeSet<String>,
+}
+
+impl TransferBytes {
+    fn add(&mut self, id: &str, bytes: Option<(f64, f64)>) {
+        if let Some((size, left)) = bytes {
+            if id.is_empty() || self.counted.insert(id.to_owned()) {
+                self.size += size;
+                self.left += left;
+            }
+        }
+    }
+
+    pub fn pct(&self) -> Option<i64> {
+        (self.size > 0.0).then(|| {
+            let rounded = py_round((self.size - self.left) / self.size * 100.0);
+            rounded.min(if self.left > 0.0 { 99 } else { 100 })
+        })
+    }
+}
+
+fn queue_bytes(row: &Value) -> Option<(f64, f64)> {
+    let size = row.get("size")?.as_f64()?;
+    let left = row.get("sizeleft")?.as_f64()?;
+    // While a torrent is fetching metadata Sonarr may not know its size yet.
+    (size > 0.0 && (0.0..=size).contains(&left)).then_some((size, left))
+}
+
 pub struct Group {
-    pub size: f64,
-    pub left: f64,
+    pub bytes: TransferBytes,
     pub importing: bool,
     pub timeleft: String,
     pub title: Option<String>,
@@ -335,15 +369,13 @@ pub struct Group {
     pub dlids: BTreeSet<String>,
     pub ep_state: BTreeMap<String, String>,
     pub seasons: BTreeMap<i64, SeasonAgg>,
-    pub pct: i64,
 }
 
 /// Per-season slice of the queue, so a season downloading as ONE download (a
 /// season pack) can render real byte progress instead of N identical glyphs.
 #[derive(Default)]
 pub struct SeasonAgg {
-    pub size: f64,
-    pub left: f64,
+    pub bytes: TransferBytes,
     pub eps: i64,
     pub importing: bool,
     pub dlids: BTreeSet<String>,
@@ -367,17 +399,19 @@ pub fn episode_hasfile_map(instn: &str, iid: &str) -> Option<HashMap<String, boo
 /// an empty queue; the caller skips the instance for this cycle.
 pub fn aggregate_queue(instn: &str) -> Option<BTreeMap<i64, Group>> {
     let i = inst(instn)?;
-    let is_tv = i.seerr_type == "tv";
     let res = arr_get(instn, &format!("queue?pageSize=500&{}", i.queue_extra))?;
+    Some(aggregate_records(res.a("records"), i.id_field, i.seerr_type == "tv"))
+}
+
+pub(super) fn aggregate_records(records: &[Value], id_field: &str, is_tv: bool) -> BTreeMap<i64, Group> {
     let mut groups: BTreeMap<i64, Group> = BTreeMap::new();
-    for rec in res.a("records") {
-        let iid = match rec.get(i.id_field).and_then(|v| v.as_i64()) {
+    for rec in records {
+        let iid = match rec.get(id_field).and_then(|v| v.as_i64()) {
             Some(x) => x,
             None => continue,
         };
         let g = groups.entry(iid).or_insert_with(|| Group {
-            size: 0.0,
-            left: 0.0,
+            bytes: TransferBytes::default(),
             importing: false,
             timeleft: String::new(),
             title: None,
@@ -391,15 +425,13 @@ pub fn aggregate_queue(instn: &str) -> Option<BTreeMap<i64, Group>> {
             dlids: BTreeSet::new(),
             ep_state: BTreeMap::new(),
             seasons: BTreeMap::new(),
-            pct: 0,
         });
-        if let Some(d) = rec.get("downloadId").and_then(|v| v.as_str()) {
-            if !d.is_empty() {
-                g.dlids.insert(d.to_string());
-            }
+        let id = rec.s("downloadId");
+        if !id.is_empty() {
+            g.dlids.insert(id.to_string());
         }
-        g.size += rec.f("size");
-        g.left += rec.f("sizeleft");
+        let bytes = queue_bytes(rec);
+        g.bytes.add(id, bytes);
         if rec.s("trackedDownloadState").starts_with("import") {
             g.importing = true;
         }
@@ -443,22 +475,19 @@ pub fn aggregate_queue(instn: &str) -> Option<BTreeMap<i64, Group>> {
                 let (s, e) = (ep.i("seasonNumber"), ep.i("episodeNumber"));
                 g.episodes.insert((s, e));
                 let importing = rec.s("trackedDownloadState").starts_with("import")
-                    || rec.f("sizeleft") == 0.0;
+                    || bytes.is_some_and(|(_, left)| left == 0.0);
                 g.ep_state.insert(
                     format!("{}x{}", s, e),
                     (if importing { "importing" } else { "downloading" }).to_string(),
                 );
                 let sa = g.seasons.entry(s).or_default();
-                sa.size += rec.f("size");
-                sa.left += rec.f("sizeleft");
+                sa.bytes.add(id, bytes);
                 sa.eps += 1;
                 if importing {
                     sa.importing = true;
                 }
-                if let Some(d) = rec.get("downloadId").and_then(|v| v.as_str()) {
-                    if !d.is_empty() {
-                        sa.dlids.insert(d.to_string());
-                    }
+                if !id.is_empty() {
+                    sa.dlids.insert(id.to_string());
                 }
             }
         }
@@ -469,9 +498,5 @@ pub fn aggregate_queue(instn: &str) -> Option<BTreeMap<i64, Group>> {
             }
         }
     }
-    for g in groups.values_mut() {
-        let size = if g.size != 0.0 { g.size } else { 1.0 };
-        g.pct = py_round((size - g.left) / size * 100.0).clamp(0, 100);
-    }
-    Some(groups)
+    groups
 }

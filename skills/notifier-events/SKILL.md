@@ -11,6 +11,13 @@ The requester's DM updates itself as things change, so these don't need a Discor
 message from you. Reply with an empty `messages` list, or a short note in #bot when
 you did something worth knowing about. Long fixes are good subagent work.
 
+For a progress discrepancy, compare the active card with `arr where '<title>'`.
+Sonarr repeats one pack’s byte counters and ETA on every mapped episode row;
+count the `downloadId` once. A single pack's percentage is transferred bytes,
+not episodes ready to watch. It can be corrected downward as the client learns
+the total size. In an episode chart the headline counts watchable episodes;
+a season-pack line underneath it shows the transfer percentage.
+
 ## language-gap
 
 `{title, kind, inst, iid, gaps, files}`: the item is ready in Jellyfin but fails its
