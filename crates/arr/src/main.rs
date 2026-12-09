@@ -20,6 +20,7 @@ mod locate;
 mod policy;
 mod reboot;
 mod usage;
+mod viewer;
 
 fn main() {
     // Python gets SIG_DFL for SIGPIPE by default; Rust ignores it, which turns
@@ -109,7 +110,9 @@ fn main() {
         "delete" => disk::cmd_delete_auto(&rest),
         "reboot" => reboot::cmd_reboot(&rest),
         "queue" => acquire::cmd_queue_overview(&rest),
+        "where" if rest.first().map(String::as_str) == Some("--card") => viewer::where_card(&rest[1..]),
         "where" => locate::cmd_where(&rest),
+        "movie-night" => viewer::movie_night(&rest),
         _ => {
             if arr_api::svc_cfg(svc).is_none() {
                 // Service-optional dispatch: `arr status 'Lycoris Recoil'`.

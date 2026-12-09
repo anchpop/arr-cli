@@ -57,6 +57,18 @@ fn title_hits(lib: &[Value], ql: &str) -> Vec<Value> {
         .collect()
 }
 
+pub(crate) fn locate_hits(q: &str) -> Vec<Hit> {
+    let ql = q.to_lowercase();
+    let mut cache: HashMap<&'static str, Vec<Value>> = HashMap::new();
+    let mut hits: Vec<Hit> = vec![];
+    for svc in ITEM_SVCS {
+        for item in title_hits(library(&mut cache, svc), &ql) {
+            hits.push(Hit { svc, item });
+        }
+    }
+    hits
+}
+
 /// Find a title across radarr/sonarr/sonarr-anime. Err carries a message ready
 /// to print: "no movie or show matching …" or an "ambiguous …" candidate list.
 pub fn locate(q: &str) -> Result<Hit, String> {
@@ -66,13 +78,7 @@ pub fn locate(q: &str) -> Result<Hit, String> {
         ));
     }
     let ql = q.to_lowercase();
-    let mut cache: HashMap<&'static str, Vec<Value>> = HashMap::new();
-    let mut hits: Vec<Hit> = vec![];
-    for svc in ITEM_SVCS {
-        for item in title_hits(library(&mut cache, svc), &ql) {
-            hits.push(Hit { svc, item });
-        }
-    }
+    let mut hits = locate_hits(q);
     match hits.len() {
         0 => Err(format!("no movie or show matching \"{}\"", q)),
         1 => Ok(hits.pop().unwrap()),
@@ -182,13 +188,13 @@ fn norm_words(s: &str) -> Vec<String> {
 
 /// Every word of `title` present in `haystack` — matches "Lycoris Recoil"
 /// against "Lycoris.Recoil.S01E01.1080p...".
-fn name_matches(haystack: &str, title: &str) -> bool {
+pub(crate) fn name_matches(haystack: &str, title: &str) -> bool {
     let hw = norm_words(haystack);
     let tw = norm_words(title);
     !tw.is_empty() && tw.iter().all(|w| hw.contains(w))
 }
 
-fn rec_item_id(r: &Value, is_series: bool) -> i64 {
+pub(crate) fn rec_item_id(r: &Value, is_series: bool) -> i64 {
     if is_series {
         let s = r.i("seriesId");
         if s != 0 { s } else { r.at(&["series", "id"]).as_i64().unwrap_or(0) }

@@ -30,6 +30,10 @@ sonarr-anime, so a bare `arr sonarr status <anime>` is the classic false miss.
         forward. Start here for "is it downloading?" / "why isn't X there?"
         instead of checking each service.
 
+  arr where --card <title>        Viewer-safe JSON: availability, season coverage and watch link.
+  arr movie-night [--minutes N] [--genre Comedy]
+        Up to three playable Jellyfin films, with runtime, pitch and link (JSON).
+
   arr reboot [--force | --when-free | --cancel]
         checks Jellyfin viewers (including paused playback); plain reboot refuses
         if anyone is watching or Jellyfin doesn't answer. --force reboots anyway.
