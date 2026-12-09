@@ -203,6 +203,64 @@ fn split_year(q: &str) -> (&str, Option<i64>) {
     (q, None)
 }
 
+// Only the read-only title card uses this tolerance; never broaden a grab or delete.
+fn without_article(lower: &str) -> &str {
+    ["the ", "a ", "an "]
+        .iter()
+        .find_map(|p| lower.strip_prefix(p))
+        .map(str::trim_start)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(lower)
+}
+
+fn title_rank(candidate: &str, query_lower: &str) -> u8 {
+    let name = candidate.to_lowercase();
+    if name == query_lower {
+        3
+    } else if without_article(&name) == without_article(query_lower) {
+        2
+    } else if name.contains(query_lower) {
+        1
+    } else {
+        0
+    }
+}
+
+fn best_library_hits(
+    hits: Vec<locate::Hit>,
+    query_lower: &str,
+    year: Option<i64>,
+) -> Vec<locate::Hit> {
+    let scored: Vec<_> = hits
+        .into_iter()
+        .filter(|h| year.is_none_or(|y| y == h.item.i("year")))
+        .filter_map(|h| {
+            let title = title_rank(h.item.s("title"), query_lower);
+            let alias = h
+                .item
+                .a("alternateTitles")
+                .iter()
+                .map(|a| title_rank(a.s("title"), query_lower))
+                .max()
+                .unwrap_or(0);
+            let score = if title == 3 {
+                4
+            } else {
+                title.max(alias).max(u8::from(
+                    h.item.s("titleSlug").to_lowercase().contains(query_lower),
+                ))
+            };
+            (score > 0).then_some((score, h))
+        })
+        .collect();
+    let best = scored.iter().map(|(score, _)| *score).max().unwrap_or(0);
+    scored
+        .into_iter()
+        .filter(|(score, _)| *score == best)
+        .map(|(_, h)| h)
+        .collect()
+}
+
 fn jf_match(it: &Value, title: &str, year: Option<i64>, hit: Option<&locate::Hit>) -> bool {
     if let Some(h) = hit {
         let series = is_series(h.svc);
@@ -217,7 +275,7 @@ fn jf_match(it: &Value, title: &str, year: Option<i64>, hit: Option<&locate::Hit
             }
         }
     }
-    it.s("Name").to_lowercase() == title.to_lowercase()
+    title_rank(it.s("Name"), &title.to_lowercase()) >= 2
         && year.is_none_or(|y| it.i("ProductionYear") == y)
 }
 
@@ -226,14 +284,8 @@ fn lookup(q: &str) -> Value {
     if q.is_empty() {
         return card("Where?", "Enter a movie or series title.", None);
     }
-    let mut hits = locate::locate_hits(q);
-    hits.retain(|h| year.is_none_or(|y| y == h.item.i("year")));
-    if hits
-        .iter()
-        .any(|h| h.item.s("title").to_lowercase() == q.to_lowercase())
-    {
-        hits.retain(|h| h.item.s("title").to_lowercase() == q.to_lowercase());
-    }
+    let lower = q.to_lowercase();
+    let hits = best_library_hits(locate::locate_hits(without_article(&lower)), &lower, year);
     if hits.len() > 1 {
         let names = hits
             .iter()
@@ -253,16 +305,28 @@ fn lookup(q: &str) -> Value {
     let hit = hits.first();
     let title = hit.map_or(q, |h| h.item.s("title"));
     let year = hit.map(|h| h.item.i("year")).filter(|y| *y > 0).or(year);
-    let mut jf_items = jf(
-        "/Items",
-        &[
-            ("SearchTerm", title),
-            ("Recursive", "true"),
-            ("IncludeItemTypes", "Movie,Series"),
-            ("Fields", "Path,ProviderIds"),
-            ("Limit", "50"),
-        ],
-    );
+    let search = |term: &str| {
+        jf(
+            "/Items",
+            &[
+                ("SearchTerm", term),
+                ("Recursive", "true"),
+                ("IncludeItemTypes", "Movie,Series"),
+                ("Fields", "Path,ProviderIds"),
+                ("Limit", "50"),
+            ],
+        )
+    };
+    let mut jf_items = search(title);
+    if hit.is_none()
+        && without_article(&lower) != lower
+        && !jf_items
+            .a("Items")
+            .iter()
+            .any(|it| jf_match(it, title, year, None))
+    {
+        jf_items = search(without_article(&lower));
+    }
     // Metadata providers sometimes use a localized title (especially anime). Resolve by
     // provider id when a title search misses; never offer a similarly named remake.
     if !jf_items
@@ -295,11 +359,20 @@ fn lookup(q: &str) -> Value {
     let mut url = None;
     let mut disk = false;
     let mut watch_title = name_year(title, year.unwrap_or(0));
-    for it in jf_items
+    let mut matches: Vec<_> = jf_items
         .a("Items")
         .iter()
         .filter(|it| jf_match(it, title, year, hit))
-    {
+        .collect();
+    if hit.is_none() {
+        let best = matches
+            .iter()
+            .map(|it| title_rank(it.s("Name"), &lower))
+            .max()
+            .unwrap_or(0);
+        matches.retain(|it| title_rank(it.s("Name"), &lower) == best);
+    }
+    for it in matches {
         let ready = if it.s("Type") == "Series" {
             let eps = jf(
                 &format!("/Shows/{}/Episodes", it.s("Id")),
@@ -408,6 +481,43 @@ pub fn where_card(args: &[String]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn optional_articles_with_exact_priority() {
+        let hit = |title, year| locate::Hit {
+            svc: "radarr",
+            item: json!({"title":title,"year":year}),
+        };
+        let titles = || {
+            vec![
+                hit("Great Pretender", 2020),
+                hit("The Great Pretender", 2018),
+                hit("Pretender", 2010),
+            ]
+        };
+        let preferred = best_library_hits(titles(), "the great pretender", None);
+        assert_eq!(preferred.len(), 1);
+        assert_eq!(preferred[0].item.i("year"), 2018);
+        assert_eq!(
+            best_library_hits(titles(), "the great pretender", Some(2020))[0]
+                .item
+                .s("title"),
+            "Great Pretender"
+        );
+        assert_eq!(
+            best_library_hits(titles(), "great pretender", None)[0]
+                .item
+                .i("year"),
+            2020
+        );
+        assert_eq!(title_rank("The Thing", "thing"), 2);
+        assert_eq!(title_rank("American Werewolf", "an american werewolf"), 2);
+        assert_eq!(title_rank("A Simple Plan", "simple plan"), 2);
+        assert_eq!(title_rank("Theater", "the ater"), 0);
+        assert_eq!(
+            title_rank("Great Pretender Returns", "the great pretender"),
+            0
+        );
+    }
     #[test]
     fn exact_limit() {
         assert_eq!(

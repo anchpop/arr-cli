@@ -22,7 +22,7 @@ It's better to use `arr` when possible because it can capture institutional know
 
 **Start any "where is X?" question with `arr where '<title>'`.** One call reports the whole pipeline: which service holds it, per-season disk state, what's in the arr and SAB queues, the Seerr request and its status, whether Jellyfin can see it, and the command that moves it forward. It replaces the status → queue → sab queue → seerr sweep, and it surfaces the case per-service checks miss entirely — a Seerr request sitting in FAILED with nothing queued anywhere, which is the usual reality behind "it's been downloading for ages".
 
-**Discord shortcuts:** `/where title:Broad City` privately checks progress, aired episode counts by season and a Jellyfin Watch link. `/movie-night minutes:100 vibe:Funny` shares up to three playable recommendations with the room; both filters are optional. Neither command starts downloads or changes the library. For their viewer-safe JSON use `arr where --card 'Broad City'` and `arr movie-night --minutes 100 --genre Comedy`; use plain `arr where` for operator diagnostics.
+**Discord shortcuts:** `/where title:Broad City` privately checks progress, aired episode counts by season and a Jellyfin Watch link. `/movie-night minutes:100 vibe:Funny` shares up to three playable recommendations with the room; both filters are optional. Title cards tolerate an extra or omitted leading “the”, “a”, or “an”; an exact title wins, and an optional `(year)` narrows remakes. Neither command starts downloads or changes the library. For their viewer-safe JSON use `arr where --card 'Broad City'` and `arr movie-night --minutes 100 --genre Comedy`; use plain `arr where` for operator diagnostics.
 
 ## Cookbook
 
