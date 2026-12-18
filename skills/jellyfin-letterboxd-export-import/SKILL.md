@@ -55,10 +55,11 @@ When Andre provides or confirms a trusted user's Letterboxd username/profile, re
 
 ## Protocol when an export zip arrives
 
-1. **Locate the zip** in beefbot's attachment inbox. It usually looks like:
+1. **Locate the zip.** The message it came with names its path (`[attached: …]`). Attachments are
+   copied to the bot's inbox in the workdir:
 
    ```bash
-   /var/lib/beefbot/inbox/<message id>/letterboxd-<username>-*.zip
+   /data/hermes/inbox/$PLURALBOT_BOT/<message id>/letterboxd-<username>-*.zip
    ```
 
    Use file/search tools; do not ask the user to paste zip contents.
