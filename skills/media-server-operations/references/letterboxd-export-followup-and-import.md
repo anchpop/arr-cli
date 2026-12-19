@@ -6,17 +6,13 @@ Use this when Andre asks whether a trusted user has provided a Letterboxd export
 
 1. Check persistent/user memory for the person's Letterboxd username/profile.
 2. Search past sessions for whether they already supplied a username or export.
-3. Check beefbot's attachment inbox for an export zip before asking again:
+3. Check for an export zip they already sent before asking again. In this conversation, it shows as an `[attached: daemon:<path>]` note on their message. In older Discord history (`pluralbot history`), look for a `.zip` filename on their message; it was saved under the bot's inbox on `daemon`, in a folder named after that message id. To search the inbox itself, run on `machine: "daemon"`, with `BOT` set to your bot's name:
 
 ```sh
-find /var/lib/beefbot/inbox -maxdepth 2 -type f \
-  -iname '*letterboxd*.zip' -printf '%TY-%Tm-%Td %TH:%TM %p\n' | sort
-find /var/lib/beefbot/inbox -maxdepth 2 -type f \
-  \( -iname '*alex*' -o -iname '*alexandria*' -o -iname '*alexandriasage*' \) \
+find "/data/state/bots/$BOT/inbox" -maxdepth 2 -type f \
+  \( -iname '*letterboxd*.zip' -o -iname '*<username>*' \) \
   -printf '%TY-%Tm-%Td %TH:%TM %p\n' | sort
 ```
-
-Adapt the second command for the target person's known username/handle.
 
 If no export is present, send the export instructions; if an export is present, import first and only message if needed.
 
@@ -43,11 +39,11 @@ If a quoting mistake sent a malformed DM, immediately send a short correction th
 
 ## Import command pattern
 
-The importer lives in the Jellyfin Letterboxd plugin repo:
+The importer lives in the Jellyfin Letterboxd plugin repo, on box. Copy the zip there first (`pluralbot copy daemon:<path of the zip> box:/data/hermes/letterboxd/`), then run on `machine: "box"`:
 
 ```sh
 cd /data/hermes/hermes-plugins/jellyfin-letterboxd
-python scripts/import_letterboxd_export.py <export.zip> \
+python scripts/import_letterboxd_export.py /data/hermes/letterboxd/<export.zip> \
   --user 'DisplayName:letterboxdUsername:jellyfinUserName:discordUserId' \
   --merge-cache /data/.nixflix/jellyfin/plugins/Jellyfin.Plugin.Letterboxd/letterboxd-cache.json
 ```

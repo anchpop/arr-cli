@@ -55,12 +55,9 @@ When Andre provides or confirms a trusted user's Letterboxd username/profile, re
 
 ## Protocol when an export zip arrives
 
-1. **Locate the zip.** The message it came with names its path (`[attached: …]`). Attachments are
-   copied to the bot's inbox in the workdir:
-
-   ```bash
-   /data/hermes/inbox/$PLURALBOT_BOT/<message id>/letterboxd-<username>-*.zip
-   ```
+1. **Locate the zip.** The message it came with lists it as `[attached: daemon:<path>]`. Use that
+   path as given. The import runs on box, so copy it there first:
+   `pluralbot copy <the attached path> box:/data/hermes/letterboxd/`.
 
    Use file/search tools; do not ask the user to paste zip contents.
 
